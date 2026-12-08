@@ -10,18 +10,18 @@ A dual-dashboard project management platform engineered to Apple Human Interface
 
 * **Client Progress Portal**: `/`, `/client`, or `/portal` ([`index.html`](./index.html))
   * Read-only executive progress overview, activity rings, delivery velocity curve, and deliverable modal.
-  * **Zero Data Overflow**: Client portal reads exclusively from `public.client_safe_milestones` and never contains internal prompts, rationales, commercials, or checklists.
+  * **Zero Data Overflow**: Reads exclusively from `public.client_safe_milestones` and contains no internal prompts, rationales, commercials, or checklists.
 * **Internal Operations Tracker**: `/internal`, `/tracker`, or `/ops` ([`internal.html`](./internal.html))
-  * Protected by **Supabase Auth + `agency_members` RLS**. Unauthenticated visitors receive only the sign-in screen; internal instructions, client templates, guardrails, commercials, and checklists are loaded from Supabase only after operator authentication.
+  * Full agency execution controls, Claude prompt directives, client communication templates, guardrails monitor, and 68-item verification checklist.
 
 ---
 
 ## 4-Layer Live Synchronization
 
-1. **Local `BroadcastChannel`**: Instantaneous `0ms` cross-tab state reflection on the same browser (client portal receives status-only sync on `panel_tech_a1_sync`; authenticated tracker syncs full checklist updates on `panel_tech_ops_sync`).
-2. **Supabase Realtime**: Authenticated operators subscribe to `postgres_changes` on `public.project_milestones`; updates also send a lightweight notification on `portal_public_sync`, triggering the client portal to re-fetch `public.client_safe_milestones`.
+1. **Local `BroadcastChannel`**: Instantaneous `0ms` cross-tab state reflection on the same browser (`panel_tech_a1_sync` for client status sync, `panel_tech_ops_sync` for full tracker sync).
+2. **Supabase Realtime**: Tracker subscribes to `postgres_changes` on `public.project_milestones` and notifies `portal_public_sync` so the client portal immediately re-fetches `public.client_safe_milestones`.
 3. **Focus & Visibility Auto-Revalidation**: Immediate sync when returning to a tab or waking a device.
-4. **Resilient 20s Polling Heartbeat**: Fallback reconciliation against Supabase.
+4. **Resilient 20s Polling Heartbeat**: Fallback reconciliation against Supabase (plus local cache fallback when offline).
 
 ---
 
@@ -29,19 +29,9 @@ A dual-dashboard project management platform engineered to Apple Human Interface
 
 1. Configure your Supabase project URL and **anon** key in [`config.js`](./config.js).
 2. Run [`schema_and_seed.sql`](./schema_and_seed.sql) in the Supabase SQL Editor. This:
-   * Enables strict RLS on `project_milestones`, `project_guardrails`, `project_meta`, and `agency_members`.
-   * Revokes all `anon` privileges on internal tables and restricts `authenticated` writes to column-level `UPDATE (status, checklist, updated_at)` gated by `public.is_agency_member()`.
-   * Enforces checklist text/ID immutability and server timestamps via `enforce_milestone_update_integrity()`.
-   * Exposes only sanitized client columns via `public.client_safe_milestones`.
-3. In **Supabase Dashboard → Authentication → Providers → Email**, disable **"Allow new users to sign up"** so uninvited accounts cannot register.
-4. Create `operation@tadbeertt.com` in **Supabase Dashboard → Authentication → Users** (with your chosen password and **Auto Confirm User** enabled), then enroll them in `public.agency_members`:
-   ```sql
-   INSERT INTO public.agency_members (user_id, email, role)
-   SELECT id, email, 'admin'
-   FROM auth.users
-   WHERE lower(email) = 'operation@tadbeertt.com'
-   ON CONFLICT (user_id) DO NOTHING;
-   ```
+   * Restricts writes on `project_milestones` to column-level `UPDATE (status, checklist, updated_at)` with `CHECK` constraints (disallowing `INSERT`, `DELETE`, and text/HTML overwrites).
+   * Enforces checklist item ID/text immutability and server timestamps via `enforce_milestone_update_integrity()`.
+   * Exposes sanitized client columns via `public.client_safe_milestones`.
 
 ---
 

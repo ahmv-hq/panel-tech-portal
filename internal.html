@@ -16,45 +16,6 @@
 </head>
 <body>
 
-<!-- OPERATOR AUTH GATE (Internal data is fetched only after authenticated verification) -->
-<section id="authGate" class="auth-gate">
-  <div class="auth-card">
-    <div class="auth-brand">
-      <img src="./tadbeer-logo-web.png" alt="Tadbeer Transformations" class="tadbeer-logo">
-      <div class="brand-divider"></div>
-      <div>
-        <h2 class="auth-title">Operations Sign-In</h2>
-      </div>
-    </div>
-    <p class="auth-subtitle">
-      Sign in with an authorized Tadbeer agency operator account to access the internal delivery tracker, execution prompts, and milestone controls.
-    </p>
-
-    <div id="authMessage" class="auth-msg auth-info hidden" role="status"></div>
-
-    <form id="authForm" class="auth-form" autocomplete="on">
-      <div class="auth-field">
-        <label for="authEmail" class="auth-label">Operator Email</label>
-        <input type="email" id="authEmail" class="auth-input" placeholder="name@tadbeertt.com" required autocomplete="email">
-      </div>
-      <div class="auth-field">
-        <label for="authPassword" class="auth-label">Password</label>
-        <input type="password" id="authPassword" class="auth-input" placeholder="Enter your password" autocomplete="current-password">
-      </div>
-      <button type="submit" id="authSubmitBtn" class="cta auth-btn">Sign In to Operations Tracker</button>
-      <button type="button" id="magicLinkBtn" class="chip auth-btn-secondary">Email Me a One-Time Sign-In Link</button>
-    </form>
-
-    <div class="auth-footer">
-      <span>Protected by Supabase Auth &amp; RLS</span>
-      <a href="./index.html">Open Client Portal →</a>
-    </div>
-  </div>
-</section>
-
-<!-- AUTHENTICATED APPLICATION SHELL -->
-<div id="appShell" class="hidden">
-
 <header><div class="hi">
   <div class="brand" id="brandHomeBtn" title="Panel Tech Operations · Built by Tadbeer Transformations">
     <img src="./tadbeer-logo-web.png" alt="Tadbeer Transformations" class="tadbeer-logo">
@@ -86,7 +47,6 @@
     <button type="button" class="bi" id="expBtn" title="Export progress to JSON">↓ Export</button>
     <button type="button" class="bi" id="impBtn" title="Import saved progress">↑ Import</button>
     <input type="file" id="impFile" accept=".json,application/json" class="hidden">
-    <button type="button" class="bi bi-danger" id="signOutBtn" title="Sign out of Operations Tracker">Sign Out</button>
   </div>
 </div></header>
 
@@ -270,8 +230,6 @@
 
 <!-- Toast Notification -->
 <div class="toast" id="toast"><span>✓</span><span id="toastMsg">Status updated</span></div>
-
-</div>
 
 </body>
 </html>
