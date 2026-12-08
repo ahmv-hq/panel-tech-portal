@@ -692,10 +692,11 @@ INSERT INTO public.project_meta (key, value) VALUES (
     '{"badge": "80% Invoiced", "summary": "Commercials: 475 OMR Setup (380 OMR paid, 95 OMR on delivery). Monthly retainer: 620 OMR."}'::jsonb
 );
 
--- 10. Agency Operator Enrollment (Run after creating operator users in Supabase Auth -> Users)
+-- 10. Agency Operator Enrollment
+-- Create operation@tadbeertt.com in Supabase Dashboard -> Authentication -> Users first (or re-run this block after creating the user).
 -- IMPORTANT: Also disable public signups in Supabase Auth -> Providers -> Email ("Allow new users to sign up" = OFF).
--- INSERT INTO public.agency_members (user_id, email, role)
--- SELECT id, email, 'admin'
--- FROM auth.users
--- WHERE email = 'it@tadbeertt.com'
--- ON CONFLICT (user_id) DO NOTHING;
+INSERT INTO public.agency_members (user_id, email, role)
+SELECT id, email, 'admin'
+FROM auth.users
+WHERE lower(email) = 'operation@tadbeertt.com'
+ON CONFLICT (user_id) DO NOTHING;

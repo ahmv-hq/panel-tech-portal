@@ -34,12 +34,12 @@ A dual-dashboard project management platform engineered to Apple Human Interface
    * Enforces checklist text/ID immutability and server timestamps via `enforce_milestone_update_integrity()`.
    * Exposes only sanitized client columns via `public.client_safe_milestones`.
 3. In **Supabase Dashboard → Authentication → Providers → Email**, disable **"Allow new users to sign up"** so uninvited accounts cannot register.
-4. Create operator user(s) in **Supabase Dashboard → Authentication → Users**, then enroll them in `public.agency_members`:
+4. Create `operation@tadbeertt.com` in **Supabase Dashboard → Authentication → Users** (with your chosen password and **Auto Confirm User** enabled), then enroll them in `public.agency_members`:
    ```sql
    INSERT INTO public.agency_members (user_id, email, role)
    SELECT id, email, 'admin'
    FROM auth.users
-   WHERE email = 'your-operator@tadbeertt.com'
+   WHERE lower(email) = 'operation@tadbeertt.com'
    ON CONFLICT (user_id) DO NOTHING;
    ```
 
