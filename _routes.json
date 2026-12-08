@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "include": [
+    "/schema_and_seed.sql",
+    "/README.md",
+    "/tests/*"
+  ],
+  "exclude": []
+}

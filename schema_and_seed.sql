@@ -1,36 +1,164 @@
 -- ========================================================
 -- PANEL TECH INTERNATIONAL LLC · PRODUCTION DATABASE SCHEMA
--- Generated for Supabase Project: fzomstfezbdjhzemwxua
+-- Hardened Schema with Agency RBAC, Column Grants & Zero Data Overflow
 -- ========================================================
 
--- 1. Create Master Milestones Table
+-- 1. Agency Operator Allowlist (Prevents unauthorized self-signups from accessing internal ops)
+DROP TABLE IF EXISTS public.agency_members CASCADE;
+
+CREATE TABLE public.agency_members (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    email TEXT UNIQUE NOT NULL,
+    role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('admin', 'operator')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.agency_members ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.agency_members FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.agency_members TO authenticated;
+
+CREATE POLICY "Users can read own agency membership"
+ON public.agency_members
+FOR SELECT
+TO authenticated
+USING (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.is_agency_member()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.agency_members m
+        WHERE m.user_id = auth.uid()
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_agency_member() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_agency_member() TO authenticated;
+
+-- 2. Create Master Milestones Table
 DROP TABLE IF EXISTS public.project_milestones CASCADE;
 
 CREATE TABLE public.project_milestones (
     id VARCHAR(32) PRIMARY KEY,
     step_num INT NOT NULL,
     week VARCHAR(64) NOT NULL,
-    week_index INT NOT NULL,
+    week_index INT NOT NULL CHECK (week_index BETWEEN 0 AND 4),
     timeline VARCHAR(128) NOT NULL,
     deliverable VARCHAR(128) NOT NULL,
     tag VARCHAR(64) NOT NULL,
     title TEXT NOT NULL,
-    status VARCHAR(32) NOT NULL DEFAULT 'not-started',
+    status VARCHAR(32) NOT NULL DEFAULT 'not-started'
+        CHECK (status IN ('not-started', 'in-progress', 'in-review', 'completed')),
     short_desc TEXT NOT NULL,
     business_value TEXT NOT NULL,
     client_action TEXT NOT NULL,
-    -- Internal fields (Hidden from client view)
+    -- Internal fields (Strictly hidden from anon & client_safe_milestones)
     human_rationale TEXT,
     action_guide JSONB DEFAULT '[]'::jsonb,
     copy_templates JSONB DEFAULT '[]'::jsonb,
     claude_instructions TEXT,
     links JSONB DEFAULT '[]'::jsonb,
     checklist JSONB DEFAULT '[]'::jsonb,
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 2. Create Client-Safe View (Enforces ZERO DATA OVERFLOW to the client)
-CREATE OR REPLACE VIEW public.client_safe_milestones AS
+-- Enforce checklist item immutability (only `done` booleans may toggle) and server timestamp
+CREATE OR REPLACE FUNCTION public.enforce_milestone_update_integrity()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    sanitized JSONB;
+BEGIN
+    NEW.updated_at := NOW();
+    IF NEW.checklist IS NULL OR jsonb_typeof(NEW.checklist) <> 'array' THEN
+        RAISE EXCEPTION 'checklist must be a JSON array';
+    END IF;
+
+    SELECT COALESCE(
+        jsonb_agg(
+            jsonb_build_object(
+                'id', old_item->>'id',
+                'text', old_item->>'text',
+                'done', COALESCE(
+                    (
+                        SELECT (new_item->>'done')::boolean
+                        FROM jsonb_array_elements(NEW.checklist) AS new_item
+                        WHERE new_item->>'id' = old_item->>'id'
+                          AND jsonb_typeof(new_item->'done') = 'boolean'
+                        LIMIT 1
+                    ),
+                    COALESCE((old_item->>'done')::boolean, false)
+                )
+            )
+            ORDER BY ord
+        ),
+        '[]'::jsonb
+    )
+    INTO sanitized
+    FROM jsonb_array_elements(OLD.checklist) WITH ORDINALITY AS t(old_item, ord);
+
+    NEW.checklist := sanitized;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_milestone_update_integrity ON public.project_milestones;
+CREATE TRIGGER trg_enforce_milestone_update_integrity
+BEFORE UPDATE ON public.project_milestones
+FOR EACH ROW
+EXECUTE FUNCTION public.enforce_milestone_update_integrity();
+
+-- 3. Internal Guardrails & Commercial Metadata (Authenticated Agency Only)
+DROP TABLE IF EXISTS public.project_guardrails CASCADE;
+
+CREATE TABLE public.project_guardrails (
+    id VARCHAR(32) PRIMARY KEY,
+    sort_order INT NOT NULL,
+    title TEXT NOT NULL,
+    context TEXT NOT NULL,
+    operating_procedure TEXT NOT NULL,
+    status_label VARCHAR(64) NOT NULL,
+    severity VARCHAR(16) NOT NULL CHECK (severity IN ('critical', 'warning', 'safe'))
+);
+
+ALTER TABLE public.project_guardrails ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.project_guardrails FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.project_guardrails TO authenticated;
+
+CREATE POLICY "Agency members read guardrails"
+ON public.project_guardrails
+FOR SELECT
+TO authenticated
+USING (public.is_agency_member());
+
+DROP TABLE IF EXISTS public.project_meta CASCADE;
+
+CREATE TABLE public.project_meta (
+    key VARCHAR(64) PRIMARY KEY,
+    value JSONB NOT NULL
+);
+
+ALTER TABLE public.project_meta ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.project_meta FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.project_meta TO authenticated;
+
+CREATE POLICY "Agency members read project metadata"
+ON public.project_meta
+FOR SELECT
+TO authenticated
+USING (public.is_agency_member());
+
+-- 4. Create Client-Safe View (Enforces ZERO DATA OVERFLOW to anon/client)
+CREATE OR REPLACE VIEW public.client_safe_milestones
+WITH (security_invoker = false) AS
 SELECT 
     id,
     step_num,
@@ -48,32 +176,43 @@ SELECT
 FROM public.project_milestones
 ORDER BY step_num ASC;
 
--- 3. Configure Row-Level Security (RLS)
-ALTER TABLE public.project_milestones ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.client_safe_milestones FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.client_safe_milestones TO anon, authenticated;
 
-CREATE POLICY "Public read access"
+-- 5. Configure Row-Level Security & Column-Level Grants on project_milestones
+ALTER TABLE public.project_milestones ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.project_milestones FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.project_milestones TO authenticated;
+GRANT UPDATE (status, checklist, updated_at) ON public.project_milestones TO authenticated;
+
+CREATE POLICY "Agency members read milestones"
 ON public.project_milestones
 FOR SELECT
-TO anon, authenticated
-USING (true);
+TO authenticated
+USING (public.is_agency_member());
 
-CREATE POLICY "Public update access"
+CREATE POLICY "Agency members update milestones"
 ON public.project_milestones
 FOR UPDATE
-TO anon, authenticated
-USING (true)
-WITH CHECK (true);
+TO authenticated
+USING (public.is_agency_member())
+WITH CHECK (public.is_agency_member());
 
-CREATE POLICY "Public insert access"
-ON public.project_milestones
-FOR INSERT
-TO anon, authenticated
-WITH CHECK (true);
+-- 6. Enable Supabase Realtime Replication (Protected by RLS: streams only to agency_members)
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'project_milestones'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.project_milestones;
+    END IF;
+END $$;
 
--- 4. Enable Supabase Realtime Replication
-ALTER PUBLICATION supabase_realtime ADD TABLE public.project_milestones;
-
--- 5. Seed all 21 Verified Milestones
+-- 7. Seed all 21 Verified Milestones
 
 INSERT INTO public.project_milestones (
     id, step_num, week, week_index, timeline, deliverable, tag, title, status, short_desc, business_value, client_action, human_rationale, action_guide, copy_templates, claude_instructions, links, checklist
@@ -537,3 +676,26 @@ INSERT INTO public.project_milestones (
     '[{"label": "Delivery Plan (Page 5 & 7)", "url": "#"}]'::jsonb,
     '[{"id": "c-21-1", "text": "Compiled the complete Baseline Report", "done": false}, {"id": "c-21-2", "text": "Presented report to client (30-min call)", "done": false}, {"id": "c-21-3", "text": "Sent the final 20% invoice (95 OMR)", "done": false}, {"id": "c-21-4", "text": "Monthly retainer (620 OMR/mo) activated", "done": false}]'::jsonb
 );
+
+-- 8. Seed Internal Project Guardrails & Risks
+INSERT INTO public.project_guardrails (id, sort_order, title, context, operating_procedure, status_label, severity) VALUES
+    ('GR-01', 1, 'Rockwool Product Mention', 'Client explicitly instructed not to mention Rockwool on the new website, though it appeared in earlier materials.', 'Clarify with client during kickoff. Exclude from all public search and LinkedIn copy until written approval.', 'Strict Hold', 'warning'),
+    ('GR-02', 2, 'Factory Capacity Verification', 'Website shows 10,000 m²/day on homepage versus 1,050 m²/day in manufacturing section.', 'Confirm legally provable continuous line capacity. Lock figure in context.md Section 1.8 before publishing.', 'Critical Blocker', 'critical'),
+    ('GR-03', 3, 'Staging Links in Navigation', 'Several website links point to temporary developer address (umair.usamawork.com) instead of live domain.', 'Top priority item on developer fix list. Never link any external profile or campaign to staging URL.', 'Critical Blocker', 'critical'),
+    ('GR-04', 4, 'Meta Verification Lead Time', 'WhatsApp chatbot routing requires Meta Business verification approval (takes 5 to 10 business days).', 'Submit Commercial Registration and business verification in Week 1. Do not defer to Week 2.', 'In Progress', 'warning'),
+    ('GR-05', 5, 'Google Business Profile Stability', 'Modifying the business phone, address, or primary category can trigger Google automated re-verification.', 'Make incremental additions only (categories, services, Q&A). Do not modify core identifiers unless verified incorrect.', 'Protected', 'safe'),
+    ('GR-06', 6, 'Data Privacy & Consent (Oman PDPL)', 'WhatsApp chatbot captures prospect contact and project information into internal spreadsheets/CRM.', 'Ensure explicit opt-in messaging consent in compliance with Oman Personal Data Protection Law.', 'Compliant', 'safe');
+
+-- 9. Seed Internal Project Commercials Metadata
+INSERT INTO public.project_meta (key, value) VALUES (
+    'commercials',
+    '{"badge": "80% Invoiced", "summary": "Commercials: 475 OMR Setup (380 OMR paid, 95 OMR on delivery). Monthly retainer: 620 OMR."}'::jsonb
+);
+
+-- 10. Agency Operator Enrollment (Run after creating operator users in Supabase Auth -> Users)
+-- IMPORTANT: Also disable public signups in Supabase Auth -> Providers -> Email ("Allow new users to sign up" = OFF).
+-- INSERT INTO public.agency_members (user_id, email, role)
+-- SELECT id, email, 'admin'
+-- FROM auth.users
+-- WHERE email = 'it@tadbeertt.com'
+-- ON CONFLICT (user_id) DO NOTHING;

@@ -1,4 +1,8 @@
 /client /index.html 200
+/portal /index.html 200
 /tracker /internal.html 200
 /ops /internal.html 200
-/portal /index.html 200
+/client.html /client 301
+/Panel_Tech_Client_Portal.html /client 301
+/tracker.html /tracker 301
+/Panel_Tech_Apple_Tracker.html /tracker 301
